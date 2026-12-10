@@ -1,0 +1,225 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>CookDeck V1 — Beat & Vocal Mixer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>CookDeck <span>V1</span></h1>
+    </div>
+    <div class="top-actions">
+      <label class="btn btn-beat">
+        + Beat
+        <input type="file" id="beatInput" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg" hidden />
+      </label>
+      <label class="btn btn-vocal">
+        + Vocal
+        <input type="file" id="vocalInput" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg" hidden />
+      </label>
+      <button id="exportBtn" class="btn btn-export">Export WAV</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Transport & Zoom -->
+    <section class="transport-bar">
+      <div class="transport-left">
+        <button id="playBtn" class="btn-icon primary" title="Play / Pause">▶</button>
+        <button id="stopBtn" class="btn-icon" title="Về đầu">■</button>
+        <div id="timeDisplay" class="time-readout">00:00.00</div>
+      </div>
+      <div class="transport-right">
+        <button id="zoomOutBtn" class="btn-icon" title="Thu nhỏ">−</button>
+        <span id="zoomLabel" class="zoom-label">100%</span>
+        <button id="zoomInBtn" class="btn-icon" title="Phóng to">+</button>
+      </div>
+    </section>
+
+    <!-- Timeline Canvas -->
+    <section class="timeline-wrapper">
+      <div class="track-headers">
+        <div class="ruler-corner">TIME</div>
+        <div class="track-label beat-label">
+          <span>BEAT</span>
+          <button id="beatMuteBtn" class="mute-btn">M</button>
+        </div>
+        <div class="track-label vocal-label">
+          <span>VOCAL</span>
+          <button id="vocalMuteBtn" class="mute-btn">M</button>
+        </div>
+      </div>
+      <div class="canvas-container" id="canvasContainer">
+        <canvas id="timelineCanvas"></canvas>
+      </div>
+    </section>
+
+    <!-- Clip Tools -->
+    <section class="clip-toolbar">
+      <div class="clip-actions">
+        <button id="splitBtn" class="tool-btn">✂ Split</button>
+        <button id="dupBtn" class="tool-btn">⧉ Nhân đôi</button>
+        <button id="delBtn" class="tool-btn danger">✕ Xóa</button>
+      </div>
+      <div class="nudge-group">
+        <span class="nudge-title" id="selectedClipName">Chưa chọn clip</span>
+        <div class="nudge-btns">
+          <button class="nudge-btn" data-ms="-50">-50ms</button>
+          <button class="nudge-btn" data-ms="-10">-10ms</button>
+          <button class="nudge-btn" data-ms="10">+10ms</button>
+          <button class="nudge-btn" data-ms="50">+50ms</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mixer & FX Panel -->
+    <section class="mixer-panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="tab-vocal">Vocal FX</button>
+        <button class="tab-btn" data-tab="tab-beat">Beat & Speed</button>
+      </div>
+
+      <!-- TAB: VOCAL FX -->
+      <div id="tab-vocal" class="tab-content active">
+        <div class="preset-bar">
+          <span class="preset-label">Preset:</span>
+          <button class="preset-btn" data-preset="clean">Mộc sạch</button>
+          <button class="preset-btn" data-preset="melodic">Melodic</button>
+          <button class="preset-btn" data-preset="lofi">Lo-Fi</button>
+          <button class="preset-btn reset" data-preset="raw">Raw</button>
+        </div>
+
+        <div class="controls-grid">
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="vocalVol">Vocal Volume</label>
+              <span id="vocalVolVal">100%</span>
+            </div>
+            <input type="range" id="vocalVol" min="0" max="2" step="0.01" value="1" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="vocalLowCut">Low-Cut (Cắt ù)</label>
+              <span id="vocalLowCutVal">90 Hz</span>
+            </div>
+            <input type="range" id="vocalLowCut" min="20" max="250" step="1" value="90" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="eqLow">EQ Bass (180Hz)</label>
+              <span id="eqLowVal">0.0 dB</span>
+            </div>
+            <input type="range" id="eqLow" min="-12" max="12" step="0.5" value="0" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="eqMid">EQ Mid (1.2kHz)</label>
+              <span id="eqMidVal">0.0 dB</span>
+            </div>
+            <input type="range" id="eqMid" min="-12" max="12" step="0.5" value="0" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="eqHigh">EQ Treble (6.5kHz)</label>
+              <span id="eqHighVal">+2.0 dB</span>
+            </div>
+            <input type="range" id="eqHigh" min="-12" max="12" step="0.5" value="2" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="compAmount">Compressor (Đều giọng)</label>
+              <span id="compAmountVal">40%</span>
+            </div>
+            <input type="range" id="compAmount" min="0" max="100" step="1" value="40" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="reverbMix">Reverb (Độ vang)</label>
+              <span id="reverbMixVal">22%</span>
+            </div>
+            <input type="range" id="reverbMix" min="0" max="0.8" step="0.01" value="0.22" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="delayMix">Delay (Nhại đuôi)</label>
+              <span id="delayMixVal">12%</span>
+            </div>
+            <input type="range" id="delayMix" min="0" max="0.6" step="0.01" value="0.12" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="delayTime">Delay Time</label>
+              <span id="delayTimeVal">280 ms</span>
+            </div>
+            <input type="range" id="delayTime" min="0.1" max="0.6" step="0.01" value="0.28" />
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: BEAT & SPEED -->
+      <div id="tab-beat" class="tab-content">
+        <div class="sync-row">
+          <label class="toggle-wrap">
+            <input type="checkbox" id="syncSpeedToggle" checked />
+            <span>Khóa tốc độ chung (Sync Beat & Vocal)</span>
+          </label>
+          <button id="resetSpeedBtn" class="preset-btn reset">Reset 1.00x</button>
+        </div>
+
+        <div class="controls-grid">
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="beatSpeed">Beat Speed (Fast / Slow)</label>
+              <span id="beatSpeedVal">1.00x</span>
+            </div>
+            <input type="range" id="beatSpeed" min="0.7" max="1.35" step="0.01" value="1" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="vocalSpeed">Vocal Speed (Fast / Slow)</label>
+              <span id="vocalSpeedVal">1.00x</span>
+            </div>
+            <input type="range" id="vocalSpeed" min="0.7" max="1.35" step="0.01" value="1" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="beatVol">Beat Volume</label>
+              <span id="beatVolVal">85%</span>
+            </div>
+            <input type="range" id="beatVol" min="0" max="1.5" step="0.01" value="0.85" />
+          </div>
+
+          <div class="control-card">
+            <div class="ctrl-head">
+              <label for="beatMidCarve">Gọt Mid Beat (Nhường chỗ Vocal)</label>
+              <span id="beatMidCarveVal">-2.5 dB</span>
+            </div>
+            <input type="range" id="beatMidCarve" min="-10" max="0" step="0.5" value="-2.5" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+        </html>
+        
