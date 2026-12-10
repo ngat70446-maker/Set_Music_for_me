@@ -656,4 +656,438 @@
       ctx2d.strokeStyle = '#f59e0b';
       ctx2d.lineWidth = 2;
       ctx2d.beginPath();
-      ctx2d.move
+      ctx2d.moveTo(px, 0);
+      ctx2d.lineTo(px, h);
+      ctx2d.stroke();
+
+      // Playhead cap
+      ctx2d.fillStyle = '#f59e0b';
+      ctx2d.beginPath();
+      ctx2d.moveTo(px - 6, 0);
+      ctx2d.lineTo(px + 6, 0);
+      ctx2d.lineTo(px + 6, 10);
+      ctx2d.lineTo(px, 17);
+      ctx2d.lineTo(px - 6, 10);
+      ctx2d.closePath();
+      ctx2d.fill();
+    }
+  }
+
+  function drawClip(clip, canvasW) {
+    const entry = state.buffers.get(clip.bufferId);
+    if (!entry) return;
+
+    const visualDur = getClipVisualDuration(clip);
+    const x = secToX(clip.startTime);
+    const w = visualDur * state.pxPerSec;
+    if (x + w < 0 || x > canvasW) return;
+
+    const y = (clip.track === 'beat' ? RULER_H : RULER_H + TRACK_H) + 6;
+    const h = TRACK_H - 12;
+    const isBeat = clip.track === 'beat';
+    const isSelected = clip.id === state.selectedClipId;
+
+    // Clip box
+    ctx2d.save();
+    ctx2d.beginPath();
+    ctx2d.roundRect(x, y, Math.max(4, w), h, 6);
+    ctx2d.clip();
+
+    ctx2d.fillStyle = isBeat ? 'rgba(59, 130, 246, 0.24)' : 'rgba(16, 185, 129, 0.24)';
+    ctx2d.fillRect(x, y, w, h);
+
+    // Waveform
+    const peaks = entry.peaks;
+    const totalBufDur = entry.buffer.duration;
+    const startRatio = clip.offset / totalBufDur;
+    const endRatio = Math.min(1, (clip.offset + clip.sourceDuration) / totalBufDur);
+
+    const drawStartX = Math.max(0, Math.floor(x));
+    const drawEndX = Math.min(canvasW, Math.ceil(x + w));
+    const midY = y + h / 2 + 5;
+    const ampH = (h - 24) / 2;
+
+    ctx2d.fillStyle = isBeat ? 'rgba(125, 180, 255, 0.85)' : 'rgba(94, 234, 212, 0.85)';
+    for (let px = drawStartX; px < drawEndX; px += 2) {
+      const localRatio = (px - x) / w;
+      const bufRatio = startRatio + localRatio * (endRatio - startRatio);
+      const idx = Math.min(peaks.length - 1, Math.max(0, Math.floor(bufRatio * peaks.length)));
+      const barH = Math.max(2, peaks[idx] * ampH);
+      ctx2d.fillRect(px, midY - barH, 1.5, barH * 2);
+    }
+
+    // Clip header bar
+    ctx2d.fillStyle = isBeat ? 'rgba(30, 58, 138, 0.7)' : 'rgba(6, 78, 59, 0.7)';
+    ctx2d.fillRect(x, y, w, 18);
+    ctx2d.fillStyle = '#f8fafc';
+    ctx2d.font = '11px sans-serif';
+    ctx2d.textBaseline = 'middle';
+    ctx2d.fillText(clip.name, Math.max(x + 6, 4), y + 9);
+    ctx2d.restore();
+
+    // Border
+    ctx2d.strokeStyle = isSelected ? '#f59e0b' : (isBeat ? '#3b82f6' : '#10b981');
+    ctx2d.lineWidth = isSelected ? 2 : 1;
+    ctx2d.beginPath();
+    ctx2d.roundRect(x + 0.5, y + 0.5, Math.max(4, w - 1), h - 1, 6);
+    ctx2d.stroke();
+  }
+
+  // ===== TOUCH & POINTER INTERACTION =====
+  const drag = {
+    mode: null, // 'scrub' | 'moveClip' | 'pan'
+    pointerId: null,
+    startX: 0,
+    origStartTime: 0,
+    origScrollSec: 0,
+    clip: null,
+    moved: false,
+  };
+
+  function hitTestClip(x, y) {
+    if (y < RULER_H) return null;
+    const track = y < RULER_H + TRACK_H ? 'beat' : 'vocal';
+    const sec = xToSec(x);
+    for (let i = state.clips.length - 1; i >= 0; i--) {
+      const c = state.clips[i];
+      if (c.track !== track) continue;
+      if (sec >= c.startTime && sec <= c.startTime + getClipVisualDuration(c)) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    drag.pointerId = e.pointerId;
+    drag.startX = x;
+    drag.moved = false;
+    canvas.setPointerCapture(e.pointerId);
+
+    if (y <= RULER_H) {
+      drag.mode = 'scrub';
+      state.playhead = xToSec(x);
+      updateTimeUI();
+      drawTimeline();
+      return;
+    }
+
+    const hit = hitTestClip(x, y);
+    if (hit) {
+      selectClip(hit.id);
+      drag.mode = 'moveClip';
+      drag.clip = hit;
+      drag.origStartTime = hit.startTime;
+    } else {
+      drag.mode = 'pan';
+      drag.origScrollSec = state.scrollSec;
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (drag.pointerId !== e.pointerId || !drag.mode) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const dx = x - drag.startX;
+    if (Math.abs(dx) > 4) drag.moved = true;
+
+    if (drag.mode === 'scrub') {
+      state.playhead = xToSec(x);
+      updateTimeUI();
+      drawTimeline();
+    } else if (drag.mode === 'moveClip' && drag.clip && drag.moved) {
+      const deltaSec = dx / state.pxPerSec;
+      drag.clip.startTime = Math.max(0, drag.origStartTime + deltaSec);
+      drawTimeline();
+    } else if (drag.mode === 'pan' && drag.moved) {
+      state.scrollSec = Math.max(0, drag.origScrollSec - dx / state.pxPerSec);
+      drawTimeline();
+    }
+  });
+
+  function finishDrag(e) {
+    if (drag.pointerId !== e.pointerId) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+
+    if (drag.mode === 'scrub') {
+      restartIfPlaying();
+    } else if (drag.mode === 'moveClip' && drag.moved) {
+      restartIfPlaying();
+    } else if (drag.mode === 'pan' && !drag.moved) {
+      // Tap nhanh vào vùng trống -> dời playhead tới vị trí tap
+      state.playhead = xToSec(x);
+      updateTimeUI();
+      drawTimeline();
+      restartIfPlaying();
+    }
+
+    drag.mode = null;
+    drag.clip = null;
+    drag.pointerId = null;
+  }
+
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+
+  // ===== EXPORT WAV (OFFLINE RENDER) =====
+  async function exportWav() {
+    if (state.clips.length === 0) {
+      showToast('Chưa có file nhạc nào để xuất!');
+      return;
+    }
+    stopPlayback(false);
+    exportBtn.disabled = true;
+    exportBtn.textContent = 'Đang render...';
+
+    try {
+      const sampleRate = 44100;
+      const totalDur = getTotalTimelineDuration() + 2.0; // +2s giữ đuôi reverb/delay
+      const totalFrames = Math.ceil(totalDur * sampleRate);
+      const offlineCtx = new OfflineAudioContext(2, totalFrames, sampleRate);
+      const offlineIR = createReverbImpulse(offlineCtx, 2.2, 2.8);
+      const graph = buildMixerGraph(offlineCtx, state.params, offlineIR);
+
+      scheduleClips(offlineCtx, graph, 0, 0);
+      const renderedBuffer = await offlineCtx.startRendering();
+      const wavBlob = encodeAudioBufferToWav(renderedBuffer);
+
+      const url = URL.createObjectURL(wavBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `CookDeck_Mix_${Date.now()}.wav`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+      showToast('Xuất file WAV thành công!');
+    } catch (err) {
+      console.error(err);
+      showToast('Lỗi khi render WAV!');
+    } finally {
+      exportBtn.disabled = false;
+      exportBtn.textContent = 'Export WAV';
+    }
+  }
+
+  function encodeAudioBufferToWav(buffer) {
+    const numChannels = buffer.numberOfChannels;
+    const sampleRate = buffer.sampleRate;
+    const numFrames = buffer.length;
+    const bytesPerSample = 2;
+    const blockAlign = numChannels * bytesPerSample;
+    const dataSize = numFrames * blockAlign;
+    const ab = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(ab);
+
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * blockAlign, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    const channels = [];
+    for (let ch = 0; ch < numChannels; ch++) channels.push(buffer.getChannelData(ch));
+
+    let offset = 44;
+    for (let i = 0; i < numFrames; i++) {
+      for (let ch = 0; ch < numChannels; ch++) {
+        const s = Math.max(-1, Math.min(1, channels[ch][i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Blob([ab], { type: 'audio/wav' });
+  }
+
+  // ===== UI BINDINGS =====
+  function updateTimeUI() {
+    timeDisplay.textContent = formatTime(state.playhead);
+  }
+
+  function setZoom(newPxPerSec) {
+    const oldPx = state.pxPerSec;
+    const clamped = Math.max(15, Math.min(240, newPxPerSec));
+    const centerSec = state.playhead;
+    state.pxPerSec = clamped;
+    if (oldPx !== clamped) {
+      const viewW = canvasWrap.clientWidth;
+      state.scrollSec = Math.max(0, centerSec - viewW / (2 * clamped));
+    }
+    zoomLabel.textContent = `${Math.round((clamped / 60) * 100)}%`;
+    drawTimeline();
+  }
+
+  // Inputs
+  document.getElementById('beatInput').addEventListener('change', (e) => {
+    handleFileUpload(e.target.files[0], 'beat');
+    e.target.value = '';
+  });
+  document.getElementById('vocalInput').addEventListener('change', (e) => {
+    handleFileUpload(e.target.files[0], 'vocal');
+    e.target.value = '';
+  });
+
+  playBtn.addEventListener('click', () => (state.isPlaying ? stopPlayback(false) : startPlayback()));
+  stopBtn.addEventListener('click', () => stopPlayback(true));
+  exportBtn.addEventListener('click', exportWav);
+
+  document.getElementById('zoomInBtn').addEventListener('click', () => setZoom(state.pxPerSec * 1.35));
+  document.getElementById('zoomOutBtn').addEventListener('click', () => setZoom(state.pxPerSec / 1.35));
+
+  document.getElementById('splitBtn').addEventListener('click', splitAtPlayhead);
+  document.getElementById('dupBtn').addEventListener('click', duplicateSelectedClip);
+  document.getElementById('delBtn').addEventListener('click', deleteSelectedClip);
+
+  document.querySelectorAll('.nudge-btn').forEach((btn) => {
+    btn.addEventListener('click', () => nudgeSelectedClip(Number(btn.dataset.ms)));
+  });
+
+  // Mute toggles
+  const beatMuteBtn = document.getElementById('beatMuteBtn');
+  const vocalMuteBtn = document.getElementById('vocalMuteBtn');
+  beatMuteBtn.addEventListener('click', () => {
+    state.params.beatMuted = !state.params.beatMuted;
+    beatMuteBtn.classList.toggle('muted', state.params.beatMuted);
+    updateLiveParams();
+  });
+  vocalMuteBtn.addEventListener('click', () => {
+    state.params.vocalMuted = !state.params.vocalMuted;
+    vocalMuteBtn.classList.toggle('muted', state.params.vocalMuted);
+    updateLiveParams();
+  });
+
+  // Tabs
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // Sliders helper
+  function bindSlider(id, paramKey, formatter, onChangeExtra = null) {
+    const el = document.getElementById(id);
+    const valEl = document.getElementById(`${id}Val`);
+    const syncDisplay = (v) => {
+      el.value = v;
+      valEl.textContent = formatter(v);
+    };
+    el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      state.params[paramKey] = v;
+      valEl.textContent = formatter(v);
+      updateLiveParams();
+      if (onChangeExtra) onChangeExtra(v);
+    });
+    return syncDisplay;
+  }
+
+  const sliderSetters = {
+    vocalVol: bindSlider('vocalVol', 'vocalVol', (v) => `${Math.round(v * 100)}%`),
+    vocalLowCut: bindSlider('vocalLowCut', 'vocalLowCut', (v) => `${Math.round(v)} Hz`),
+    eqLow: bindSlider('eqLow', 'eqLow', (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`),
+    eqMid: bindSlider('eqMid', 'eqMid', (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`),
+    eqHigh: bindSlider('eqHigh', 'eqHigh', (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`),
+    compAmount: bindSlider('compAmount', 'compAmount', (v) => `${Math.round(v)}%`),
+    reverbMix: bindSlider('reverbMix', 'reverbMix', (v) => `${Math.round(v * 100)}%`),
+    delayMix: bindSlider('delayMix', 'delayMix', (v) => `${Math.round(v * 100)}%`),
+    delayTime: bindSlider('delayTime', 'delayTime', (v) => `${Math.round(v * 1000)} ms`),
+    beatVol: bindSlider('beatVol', 'beatVol', (v) => `${Math.round(v * 100)}%`),
+    beatMidCarve: bindSlider('beatMidCarve', 'beatMidCarve', (v) => `${v.toFixed(1)} dB`),
+  };
+
+  // Speed sliders (Sync support)
+  const beatSpeedEl = document.getElementById('beatSpeed');
+  const beatSpeedVal = document.getElementById('beatSpeedVal');
+  const vocalSpeedEl = document.getElementById('vocalSpeed');
+  const vocalSpeedVal = document.getElementById('vocalSpeedVal');
+  const syncToggle = document.getElementById('syncSpeedToggle');
+
+  function applySpeedChange(sourceTrack, value) {
+    if (state.syncSpeed) {
+      state.params.beatSpeed = value;
+      state.params.vocalSpeed = value;
+      beatSpeedEl.value = value;
+      vocalSpeedEl.value = value;
+      beatSpeedVal.textContent = `${value.toFixed(2)}x`;
+      vocalSpeedVal.textContent = `${value.toFixed(2)}x`;
+    } else if (sourceTrack === 'beat') {
+      state.params.beatSpeed = value;
+      beatSpeedVal.textContent = `${value.toFixed(2)}x`;
+    } else {
+      state.params.vocalSpeed = value;
+      vocalSpeedVal.textContent = `${value.toFixed(2)}x`;
+    }
+    drawTimeline();
+    restartIfPlaying();
+  }
+
+  beatSpeedEl.addEventListener('input', () => applySpeedChange('beat', parseFloat(beatSpeedEl.value)));
+  vocalSpeedEl.addEventListener('input', () => applySpeedChange('vocal', parseFloat(vocalSpeedEl.value)));
+  syncToggle.addEventListener('change', () => {
+    state.syncSpeed = syncToggle.checked;
+    if (state.syncSpeed) applySpeedChange('beat', state.params.beatSpeed);
+  });
+
+  document.getElementById('resetSpeedBtn').addEventListener('click', () => {
+    state.params.beatSpeed = 1.0;
+    state.params.vocalSpeed = 1.0;
+    beatSpeedEl.value = 1;
+    vocalSpeedEl.value = 1;
+    beatSpeedVal.textContent = '1.00x';
+    vocalSpeedVal.textContent = '1.00x';
+    drawTimeline();
+    restartIfPlaying();
+  });
+
+  // Presets
+  document.querySelectorAll('.preset-btn[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.preset;
+      const preset = PRESETS[key];
+      if (!preset) return;
+
+      document.querySelectorAll('.preset-btn[data-preset]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+
+      for (const [k, val] of Object.entries(preset)) {
+        state.params[k] = val;
+        if (sliderSetters[k]) sliderSetters[k](val);
+      }
+      updateLiveParams();
+      showToast(`Đã áp dụng preset: ${btn.textContent}`);
+    });
+  });
+
+  // Keyboard shortcut (khi dùng laptop/bàn phím rời iPad)
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && e.target.tagName !== 'INPUT') {
+      e.preventDefault();
+      state.isPlaying ? stopPlayback(false) : startPlayback();
+    }
+  });
+
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+})();
+    
